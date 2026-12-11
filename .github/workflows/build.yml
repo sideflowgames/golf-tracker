@@ -9,8 +9,13 @@ permissions:
   contents: write
 
 jobs:
+  sanity:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Linux runner works"
+
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
