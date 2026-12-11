@@ -1,0 +1,75 @@
+name: Build iPhone app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project GolfTracker.xcodeproj \
+            -scheme GolfTracker \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      - name: Package IPA
+        run: |
+          APP=build/Build/Products/Release-iphoneos/GolfTracker.app
+          echo "App contents:"; ls "$APP"
+          echo "Watch folder:"; ls "$APP/Watch" || { echo "Watch app missing from bundle"; exit 1; }
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry GolfTracker.ipa Payload
+          ls -la GolfTracker.ipa
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" GolfTracker.ipa \
+            --title "Golf Tracker build ${{ github.run_number }}" \
+            --notes "Unsigned IPA. Install with Sideloadly using your Apple ID (see README)." \
+            --target "${{ github.sha }}"
+
+      - name: Save build log to ci-logs branch
+        if: always()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/ci && cd /tmp/ci
+          git init -q
+          git checkout -q -b ci-logs
+          if [ -f "$GITHUB_WORKSPACE/build.log" ]; then
+            grep -E "error:|error -|\*\* BUILD" "$GITHUB_WORKSPACE/build.log" | head -400 > errors.txt || true
+            tail -200 "$GITHUB_WORKSPACE/build.log" > tail.txt
+          else
+            echo "no build.log (failed before build step)" > errors.txt
+          fi
+          echo "run ${{ github.run_number }} sha ${{ github.sha }} status ${{ job.status }}" > status.txt
+          git add -A
+          git -c user.name="ci" -c user.email="ci@users.noreply.github.com" commit -qm "logs for run ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" ci-logs
