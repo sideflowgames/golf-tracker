@@ -7,7 +7,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Manual
@@ -30,6 +30,8 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSLocationWhenInUseUsageDescription: Golf Tracker uses your location for distances to the green and to measure how far each club goes.
+        NSHealthShareUsageDescription: Golf Tracker starts a golf workout so your Apple Watch opens with your round.
+        NSHealthUpdateUsageDescription: Golf Tracker saves your round as a golf workout.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sideflowgames.golftracker
@@ -57,6 +59,10 @@ targets:
         WKApplication: true
         WKCompanionAppBundleIdentifier: com.sideflowgames.golftracker
         NSLocationWhenInUseUsageDescription: Golf Tracker uses your location for distances to the green.
+        NSHealthShareUsageDescription: Golf Tracker runs a golf workout during your round to keep GPS on.
+        NSHealthUpdateUsageDescription: Golf Tracker saves your round as a golf workout.
+        WKBackgroundModes:
+          - workout-processing
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sideflowgames.golftracker.watchkitapp

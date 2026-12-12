@@ -14,7 +14,7 @@ struct BagView: View {
                     .onDelete { store.bag.remove(atOffsets: $0) }
                     .onMove { store.bag.move(fromOffsets: $0, toOffset: $1) }
                 } footer: {
-                    Text("Your typed distance is used until a club has 3 tracked shots. After that, your real average takes over. A shot is measured from where you tapped Shot to where you tapped your next shot.")
+                    Text("Your typed distance is used until a club has 3 tracked shots. After that, your real average takes over. A shot is measured from where you tapped Track Shot to where you tracked your next shot.")
                 }
                 Section("Add a club") {
                     HStack {
@@ -48,7 +48,10 @@ struct ClubRow: View {
         HStack {
             Toggle("In bag", isOn: $club.inBag).labelsHidden()
             VStack(alignment: .leading, spacing: 2) {
-                Text(club.name).foregroundStyle(club.inBag ? Color.primary : Color.secondary)
+                HStack(spacing: 6) {
+                    Text(club.name).bold().foregroundStyle(club.inBag ? Color.primary : Color.secondary)
+                    if let b = club.brand { Text(b).font(.caption).foregroundStyle(.secondary) }
+                }
                 if !club.isPutter {
                     if let l = store.learnedYards(club.name) {
                         Text("Tracked avg \(l.yards) yds · \(l.count) shots").font(.caption).foregroundStyle(.green)
@@ -100,6 +103,9 @@ struct StatsView: View {
                     LabeledContent("Putts per round", value: stats.puttsPerRound.map { String(format: "%.1f", $0) } ?? "–")
                     LabeledContent("Fairways hit", value: stats.fairwayPct.map { String(format: "%.0f%%", $0) } ?? "–")
                     LabeledContent("Greens in regulation", value: stats.girPct.map { String(format: "%.0f%%", $0) } ?? "–")
+                    LabeledContent("Chip shots per round", value: stats.chipsPerRound.map { String(format: "%.1f", $0) } ?? "–")
+                    LabeledContent("Sand shots per round", value: stats.sandPerRound.map { String(format: "%.1f", $0) } ?? "–")
+                    LabeledContent("Penalties per round", value: stats.penaltiesPerRound.map { String(format: "%.1f", $0) } ?? "–")
                     ForEach([3, 4, 5], id: \.self) { p in
                         LabeledContent("Par \(p) average", value: stats.parAverages[p].map { String(format: "%.2f", $0) } ?? "–")
                     }

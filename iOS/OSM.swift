@@ -105,6 +105,7 @@ enum OSM {
                 h.front = fcb.0
                 h.center = fcb.1
                 h.back = fcb.2
+                h.greenOutline = poly
             } else {
                 let br = Geo.bearing(approach, end)
                 h.center = end

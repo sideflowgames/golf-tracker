@@ -24,12 +24,23 @@ enum Presets {
 
     static let courses: [Course] = [silverSpringsShores]
 
-    /// Starting distances until your own shots are tracked. Edit them in the Bag tab.
-    private static let startingDistances: [(String, Int)] = [
-        ("Driver", 230), ("3 Wood", 210), ("5 Wood", 195), ("4 Hybrid", 185),
-        ("5 Iron", 170), ("6 Iron", 160), ("7 Iron", 150), ("8 Iron", 140), ("9 Iron", 130),
-        ("Pitching Wedge", 120), ("Gap Wedge", 105), ("Sand Wedge", 90), ("Lob Wedge", 70),
+    /// Raymond's bag (from 18 Birdies). Tracked shots replace these numbers after 3 shots per club.
+    static let bag: [Club] = [
+        Club(name: "Dr", manualYards: 260, brand: "Callaway"),
+        Club(name: "3w", manualYards: 220, brand: "Alien Golf"),
+        Club(name: "5hy", manualYards: 200, brand: "Cobra"),
+        Club(name: "6i", manualYards: 135, brand: "Cobra"),
+        Club(name: "7i", manualYards: 118, brand: "Cobra"),
+        Club(name: "8i", manualYards: 100, brand: "Cobra"),
+        Club(name: "9i", manualYards: 90, brand: "Cobra"),
+        Club(name: "PW-46", manualYards: 85, brand: "Cobra"),
+        Club(name: "SW-56", manualYards: 20, brand: "Cobra"),
+        Club(name: "Putter", brand: "Cobra"),
     ]
 
-    static let bag: [Club] = startingDistances.map { Club(name: $0.0, manualYards: $0.1) } + [Club(name: "Putter")]
+    /// Names in the first version's default bag, used to swap it for the real bag once.
+    static let oldDefaultNames: Set<String> = [
+        "Driver", "3 Wood", "5 Wood", "4 Hybrid", "5 Iron", "6 Iron", "7 Iron", "8 Iron", "9 Iron",
+        "Pitching Wedge", "Gap Wedge", "Sand Wedge", "Lob Wedge", "Putter",
+    ]
 }

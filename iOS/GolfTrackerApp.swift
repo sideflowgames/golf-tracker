@@ -90,7 +90,7 @@ struct StartRoundView: View {
                 }
                 .disabled(selectedCourse == nil)
             } footer: {
-                Text("Open Golf Tracker on your Apple Watch to count strokes with a tap. Tap Shot right after each swing, before you walk to the ball, so your club distances are measured correctly.")
+                Text("Starting a round opens Golf Tracker on your Apple Watch. Tap Track Shot where your ball is before each shot. The app measures each shot's distance and learns your real club yardages.")
             }
         }
         .navigationTitle("New Round")

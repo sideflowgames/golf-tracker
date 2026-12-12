@@ -2,10 +2,12 @@ import SwiftUI
 import WatchKit
 import WatchConnectivity
 import CoreLocation
+import HealthKit
 
 @main
 struct GolfTrackerWatchApp: App {
-    @StateObject private var model = WatchModel()
+    @WKApplicationDelegateAdaptor(WatchAppDelegate.self) private var appDelegate
+    @StateObject private var model = WatchModel.shared
 
     var body: some Scene {
         WindowGroup {
@@ -14,12 +16,77 @@ struct GolfTrackerWatchApp: App {
     }
 }
 
+/// The iPhone opens this app by asking it to start a golf workout.
+final class WatchAppDelegate: NSObject, WKApplicationDelegate {
+    func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
+        WorkoutManager.shared.start()
+    }
+}
+
+/// A golf workout keeps the app on screen and GPS running for the whole round.
+final class WorkoutManager: NSObject, HKWorkoutSessionDelegate {
+    static let shared = WorkoutManager()
+
+    private let store = HKHealthStore()
+    private var session: HKWorkoutSession?
+    private var builder: HKLiveWorkoutBuilder?
+
+    func start() {
+        guard session == nil, HKHealthStore.isHealthDataAvailable() else { return }
+        let share: Set<HKSampleType> = [HKObjectType.workoutType()]
+        store.requestAuthorization(toShare: share, read: nil) { _, _ in
+            DispatchQueue.main.async { self.begin() }
+        }
+    }
+
+    private func begin() {
+        guard session == nil else { return }
+        let config = HKWorkoutConfiguration()
+        config.activityType = .golf
+        config.locationType = .outdoor
+        do {
+            let s = try HKWorkoutSession(healthStore: store, configuration: config)
+            let b = s.associatedWorkoutBuilder()
+            b.dataSource = HKLiveWorkoutDataSource(healthStore: store, workoutConfiguration: config)
+            s.delegate = self
+            session = s
+            builder = b
+            let now = Date()
+            s.startActivity(with: now)
+            b.beginCollection(withStart: now) { _, _ in }
+        } catch {
+            print("Workout start failed: \(error.localizedDescription)")
+        }
+    }
+
+    func end() {
+        guard let s = session else { return }
+        s.end()
+        let b = builder
+        b?.endCollection(withEnd: Date()) { _, _ in
+            b?.finishWorkout { _, _ in }
+        }
+        session = nil
+        builder = nil
+    }
+
+    func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {}
+
+    func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
+        DispatchQueue.main.async {
+            self.session = nil
+            self.builder = nil
+        }
+    }
+}
+
 final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, CLLocationManagerDelegate {
+    static let shared = WatchModel()
+
     @Published var state = WatchState()
     @Published var location: CLLocation?
-    /// Club picked by hand for the next shot; nil means use the recommended club.
+    /// Club picked by hand for the next tracked shot; nil means the recommended club.
     @Published var pickedClub: String?
-    @Published var showClubs = false
 
     private let lm = CLLocationManager()
 
@@ -35,6 +102,8 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, CLLocatio
         }
     }
 
+    // MARK: Distances
+
     var here: Coord? { location.map { Coord($0.coordinate) } }
 
     func yards(to c: Coord?) -> Int? {
@@ -42,35 +111,80 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, CLLocatio
         return Geo.yards(h, c)
     }
 
+    /// Today's pin if set, otherwise the middle of the green.
+    var aim: Coord? { state.pin ?? state.center }
+
+    var shotBearing: Double {
+        guard let a = aim else { return 0 }
+        if let h = here, Geo.meters(h, a) > 5 { return Geo.bearing(h, a) }
+        if let t = state.tee { return Geo.bearing(t, a) }
+        return 0
+    }
+
+    var holeBearing: Double {
+        guard let c = state.center, let t = state.tee else { return shotBearing }
+        return Geo.bearing(t, c)
+    }
+
+    var playsLikeYards: Int? {
+        guard let y = yards(to: aim), state.wind != nil else { return nil }
+        return playsLike(yards: y, shotBearing: shotBearing, wind: state.wind)
+    }
+
     var recommended: ClubDistance? {
-        guard let y = yards(to: state.center) else { return nil }
+        guard let y = playsLikeYards ?? yards(to: aim) else { return nil }
         return recommendClub(for: y, clubs: state.clubs)
     }
 
     var activeClub: String? { pickedClub ?? recommended?.name }
 
-    func send(_ kind: WatchEvent.Kind, hole: Int? = nil) {
-        var ev = WatchEvent(kind: kind, hole: hole ?? state.hole)
+    /// Live distance from where you tracked your last shot to where you're standing.
+    var lastShotLive: Int? {
+        guard let l = state.lastShot, let y = yards(to: l), y > 3 else { return nil }
+        return y
+    }
+
+    // MARK: Sending
+
+    func send(_ kind: WatchEvent.Kind, value: Int? = nil, text: String? = nil, location: Coord? = nil, hole: Int? = nil) {
+        var ev = WatchEvent(kind: kind, hole: hole ?? state.hole, value: value, text: text, location: location)
+        let current = ev.hole == state.hole
         switch kind {
-        case .shot:
+        case .trackShot:
+            guard let h = here else { return }
             ev.club = activeClub
-            ev.location = here
-            state.strokes += 1
+            ev.location = h
+            if let last = state.lastShot, !state.shots.isEmpty {
+                state.shots[state.shots.count - 1].yards = Geo.yards(last, h)
+            }
+            state.shots.append(WatchShot(id: ev.id, club: ev.club, yards: nil))
+            state.lastShot = h
             pickedClub = nil
-        case .putt:
-            ev.club = "Putter"
-            ev.location = here
-            state.strokes += 1
-            state.putts += 1
-        case .penalty:
-            state.strokes += 1
-        case .undo:
-            state.strokes = max(0, state.strokes - 1)
-            state.putts = min(state.putts, state.strokes)
+        case .undoShot:
+            if !state.shots.isEmpty { state.shots.removeLast() }
         case .setHole:
             state.hole = ev.hole
-            state.strokes = 0
-            state.putts = 0
+            state.score = nil
+            state.putts = nil
+            state.shots = []
+            state.lastShot = nil
+        case .setScore:
+            if current { state.score = value }
+            if let i = state.holes.firstIndex(where: { $0.number == ev.hole }) { state.holes[i].score = value }
+        case .setPutts:
+            if current { state.putts = value }
+        case .setFairway:
+            if current { state.fairway = text }
+        case .setGIR:
+            if current { state.gir = value.flatMap { $0 < 0 ? nil : $0 == 1 } }
+        case .setChips:
+            if current { state.chips = value ?? 0 }
+        case .setSand:
+            if current { state.sand = value ?? 0 }
+        case .setPenalties:
+            if current { state.penalties = value ?? 0 }
+        case .setPin:
+            if current { state.pin = location }
         }
         deliver(ev)
         WKInterfaceDevice.current().play(.click)
@@ -92,7 +206,10 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, CLLocatio
     private func load(_ ctx: [String: Any]) {
         guard let d = ctx[SyncKey.state] as? Data,
               let s = try? JSONDecoder().decode(WatchState.self, from: d) else { return }
-        DispatchQueue.main.async { self.state = s }
+        DispatchQueue.main.async {
+            self.state = s
+            if s.active { WorkoutManager.shared.start() } else { WorkoutManager.shared.end() }
+        }
     }
 
     // MARK: WCSessionDelegate
@@ -113,159 +230,4 @@ final class WatchModel: NSObject, ObservableObject, WCSessionDelegate, CLLocatio
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
-}
-
-// MARK: - Views
-
-struct WatchRootView: View {
-    @EnvironmentObject var m: WatchModel
-
-    var body: some View {
-        if m.state.active {
-            TabView {
-                MainPage()
-                MorePage()
-            }
-            .tabViewStyle(.verticalPage)
-            .sheet(isPresented: $m.showClubs) { ClubPicker() }
-        } else {
-            VStack(spacing: 10) {
-                Image(systemName: "figure.golf").font(.largeTitle).foregroundStyle(.green)
-                Text("Start a round on your iPhone").multilineTextAlignment(.center)
-            }
-        }
-    }
-}
-
-struct MainPage: View {
-    @EnvironmentObject var m: WatchModel
-
-    var body: some View {
-        VStack(spacing: 3) {
-            HStack {
-                Text("H\(m.state.hole)").bold()
-                Text("Par \(m.state.par)").foregroundStyle(.secondary)
-                Spacer()
-                Text("\(m.state.strokes)").bold().foregroundStyle(.green)
-            }
-            .font(.system(size: 15))
-
-            if let c = m.yards(to: m.state.center) {
-                Text("\(c)")
-                    .font(.system(size: 44, weight: .bold, design: .rounded))
-                    .foregroundStyle(.green)
-                    .minimumScaleFactor(0.6)
-                HStack {
-                    Text("F \(m.yards(to: m.state.front).map { String($0) } ?? "–")")
-                    Spacer()
-                    Text("B \(m.yards(to: m.state.back).map { String($0) } ?? "–")")
-                }
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-            } else {
-                Text(m.state.center == nil ? "Green not mapped" : "Finding GPS…")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 10)
-            }
-
-            Button {
-                m.showClubs = true
-            } label: {
-                Text(m.activeClub ?? "Pick club")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.yellow)
-            }
-            .buttonStyle(.plain)
-
-            HStack(spacing: 6) {
-                Button {
-                    m.send(.shot)
-                } label: {
-                    Text("Shot").bold().frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
-
-                Button {
-                    m.send(.putt)
-                } label: {
-                    Text("Putt").bold().frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.blue)
-            }
-        }
-        .padding(.horizontal, 4)
-    }
-}
-
-struct MorePage: View {
-    @EnvironmentObject var m: WatchModel
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Text("Strokes \(m.state.strokes) · Putts \(m.state.putts)").font(.system(size: 14))
-            HStack(spacing: 6) {
-                Button {
-                    m.send(.penalty)
-                } label: {
-                    Label("Penalty", systemImage: "exclamationmark.triangle").labelStyle(.iconOnly)
-                        .frame(maxWidth: .infinity)
-                }
-                .tint(.orange)
-                Button {
-                    m.send(.undo)
-                } label: {
-                    Label("Undo", systemImage: "arrow.uturn.backward").labelStyle(.iconOnly)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            HStack(spacing: 6) {
-                Button {
-                    m.send(.setHole, hole: m.state.hole - 1)
-                } label: {
-                    Image(systemName: "chevron.left").frame(maxWidth: .infinity)
-                }
-                .disabled(m.state.hole <= 1)
-                Text("Hole \(m.state.hole)").font(.system(size: 14, weight: .semibold)).fixedSize()
-                Button {
-                    m.send(.setHole, hole: m.state.hole + 1)
-                } label: {
-                    Image(systemName: "chevron.right").frame(maxWidth: .infinity)
-                }
-                .disabled(m.state.hole >= m.state.holeCount)
-            }
-            Text("Round \(toParText(m.state.toPar))").font(.system(size: 13)).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 4)
-    }
-}
-
-struct ClubPicker: View {
-    @EnvironmentObject var m: WatchModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        List {
-            Button {
-                m.pickedClub = nil
-                dismiss()
-            } label: {
-                Text("Auto: \(m.recommended?.name ?? "none")").foregroundStyle(.green)
-            }
-            ForEach(m.state.clubs) { c in
-                Button {
-                    m.pickedClub = c.name
-                    dismiss()
-                } label: {
-                    HStack {
-                        Text(c.name)
-                        Spacer()
-                        Text("\(c.yards)").foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-    }
 }

@@ -1,5 +1,7 @@
 import Foundation
 
+// New fields are Optional so files saved by older versions still load.
+
 struct TeeSet: Codable, Hashable, Identifiable {
     var id = UUID()
     var name: String
@@ -12,12 +14,14 @@ struct TeeSet: Codable, Hashable, Identifiable {
 struct HoleInfo: Codable, Hashable, Identifiable {
     var number: Int
     var par: Int
-    /// Stroke index (1 = hardest). Used for net double bogey in the handicap.
+    /// Stroke index (1 = hardest).
     var handicap: Int? = nil
     var tee: Coord? = nil
     var front: Coord? = nil
     var center: Coord? = nil
     var back: Coord? = nil
+    /// Green outline from OpenStreetMap, if mapped.
+    var greenOutline: [Coord]? = nil
 
     var id: Int { number }
     var isMapped: Bool { tee != nil && center != nil }
@@ -38,6 +42,7 @@ enum ShotKind: String, Codable {
     case full, putt, penalty
 }
 
+/// A GPS-tracked shot: where the ball was hit from, and with what club.
 struct Shot: Codable, Hashable, Identifiable {
     var id = UUID()
     var kind: ShotKind
@@ -63,11 +68,18 @@ struct HoleScore: Codable, Hashable, Identifiable {
     var number: Int
     var shots: [Shot] = []
     var fairway: Fairway? = nil
+    var score: Int? = nil
+    var puttCount: Int? = nil
+    var chips: Int? = nil
+    var sand: Int? = nil
+    var penalties: Int? = nil
+    var girOverride: Bool? = nil
+    var pin: Coord? = nil
 
     var id: Int { number }
-    /// Every tap counts as a stroke, penalties included.
-    var strokes: Int { shots.count }
-    var putts: Int { shots.filter { $0.kind == .putt }.count }
+    var strokes: Int { score ?? 0 }
+    var putts: Int { puttCount ?? 0 }
+    var tracked: [Shot] { shots.filter { $0.kind == .full && $0.location != nil } }
 }
 
 struct Round: Codable, Hashable, Identifiable {
@@ -104,7 +116,18 @@ struct Round: Codable, Hashable, Identifiable {
     var isComplete18: Bool { holes.count == 18 && holes.allSatisfy { $0.strokes > 0 } }
 
     func isGIR(_ h: HoleScore) -> Bool {
-        h.strokes > 0 && h.putts > 0 && (h.strokes - h.putts) <= parOf(h.number) - 2
+        if let o = h.girOverride { return o }
+        guard h.strokes > 0, h.puttCount != nil else { return false }
+        return (h.strokes - h.putts) <= parOf(h.number) - 2
+    }
+
+    /// Net score on played holes, using the given course handicap.
+    func net(courseHandicap ch: Int?) -> Int? {
+        guard let ch else { return nil }
+        let received = holes.filter { $0.strokes > 0 }.reduce(0) {
+            $0 + Handicap.strokesReceived(strokeIndex: handicapOf($1.number), holeNumber: $1.number, courseHandicap: ch)
+        }
+        return strokes - received
     }
 }
 
@@ -113,6 +136,7 @@ struct Club: Codable, Hashable, Identifiable {
     var name: String
     var manualYards: Int? = nil
     var inBag = true
+    var brand: String? = nil
 
     var isPutter: Bool { name.lowercased() == "putter" }
 }

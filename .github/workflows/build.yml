@@ -47,24 +47,29 @@ jobs:
         run: |
           grep -E "error:" build.log | sort -u | head -40 | while IFS= read -r line; do echo "::error::${line//$GITHUB_WORKSPACE\//}"; done || true
 
-      - name: Package IPA
+      - name: Package IPAs
         run: |
           APP=build/Build/Products/Release-iphoneos/GolfTracker.app
-          echo "App contents:"; ls "$APP"
           echo "Watch folder:"; ls "$APP/Watch" || { echo "Watch app missing from bundle"; exit 1; }
-          mkdir Payload
-          cp -R "$APP" Payload/
-          zip -qry GolfTracker.ipa Payload
-          ls -la GolfTracker.ipa
+          # Basic: unsigned, no HealthKit (Watch app won't auto-open)
+          mkdir -p basic/Payload && cp -R "$APP" basic/Payload/
+          (cd basic && zip -qry ../GolfTracker-basic.ipa Payload)
+          # Full: ad-hoc signed with HealthKit entitlements so the signer keeps them
+          mkdir -p full/Payload && cp -R "$APP" full/Payload/
+          codesign -f -s - --entitlements signing/GolfTrackerWatch.entitlements full/Payload/GolfTracker.app/Watch/GolfTrackerWatch.app
+          codesign -f -s - --entitlements signing/GolfTracker.entitlements full/Payload/GolfTracker.app
+          codesign -d --entitlements - full/Payload/GolfTracker.app || true
+          (cd full && zip -qry ../GolfTracker.ipa Payload)
+          ls -la *.ipa
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="build-${{ github.run_number }}"
-          gh release create "$TAG" GolfTracker.ipa \
+          gh release create "$TAG" GolfTracker.ipa GolfTracker-basic.ipa \
             --title "Golf Tracker build ${{ github.run_number }}" \
-            --notes "Unsigned IPA. Install with Sideloadly using your Apple ID (see README)." \
+            --notes "GolfTracker.ipa: full version (Watch opens automatically, needs HealthKit). GolfTracker-basic.ipa: use this if the full one fails to sign or install. Install with WatchBridge (see README)." \
             --target "${{ github.sha }}"
 
       - name: Save build log to ci-logs branch

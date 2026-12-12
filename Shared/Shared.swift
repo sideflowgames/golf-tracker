@@ -79,6 +79,29 @@ func toParText(_ n: Int) -> String {
     n == 0 ? "E" : (n > 0 ? "+\(n)" : "\(n)")
 }
 
+// MARK: - Wind
+
+struct Wind: Codable, Hashable {
+    var mph: Double
+    /// Direction the wind blows FROM, degrees (0 = north).
+    var fromDeg: Double
+    var gustMph: Double? = nil
+}
+
+/// Rule of thumb: +1% per mph of headwind, -0.5% per mph of tailwind. Slope is not included.
+func playsLike(yards: Int, shotBearing: Double, wind: Wind?) -> Int {
+    guard let w = wind, yards > 0 else { return yards }
+    let diff = (w.fromDeg - shotBearing) * .pi / 180
+    let head = w.mph * cos(diff)
+    let factor = head >= 0 ? 0.01 * head : 0.005 * head
+    return Int((Double(yards) * (1 + factor)).rounded())
+}
+
+/// Rotation (degrees) for an up-arrow so it shows where the wind blows, with "up" = toward the target.
+func windArrowRotation(_ w: Wind, shotBearing: Double) -> Double {
+    w.fromDeg + 180 - shotBearing
+}
+
 // MARK: - Watch <-> iPhone messages
 
 enum SyncKey {
@@ -89,15 +112,31 @@ enum SyncKey {
 /// Sent from the Watch to the iPhone.
 struct WatchEvent: Codable {
     enum Kind: String, Codable {
-        case shot, putt, penalty, undo, setHole
+        case trackShot, undoShot, setHole, setScore, setPutts, setFairway, setGIR, setChips, setSand, setPenalties, setPin
     }
 
     var id: UUID = UUID()
     var kind: Kind
     var hole: Int
+    var value: Int? = nil
+    var text: String? = nil
     var club: String? = nil
     var location: Coord? = nil
     var time: Date = Date()
+}
+
+struct WatchHole: Codable, Hashable, Identifiable {
+    var number: Int
+    var par: Int
+    var hcp: Int? = nil
+    var score: Int? = nil
+    var id: Int { number }
+}
+
+struct WatchShot: Codable, Hashable, Identifiable {
+    var id: UUID
+    var club: String? = nil
+    var yards: Int? = nil
 }
 
 /// Sent from the iPhone to the Watch (application context).
@@ -107,12 +146,29 @@ struct WatchState: Codable {
     var hole: Int = 1
     var holeCount: Int = 18
     var par: Int = 4
+    var hcp: Int? = nil
+    var teeName: String = ""
+    var teeYards: Int? = nil
+    var tee: Coord? = nil
     var front: Coord? = nil
     var center: Coord? = nil
     var back: Coord? = nil
-    var strokes: Int = 0
-    var putts: Int = 0
+    var pin: Coord? = nil
+    var greenOutline: [Coord]? = nil
+    var score: Int? = nil
+    var putts: Int? = nil
+    var fairway: String? = nil
+    var gir: Bool? = nil
+    var chips: Int = 0
+    var sand: Int = 0
+    var penalties: Int = 0
+    var shots: [WatchShot] = []
+    var lastShot: Coord? = nil
+    var holes: [WatchHole] = []
+    var gross: Int = 0
+    var net: Int? = nil
     var toPar: Int = 0
+    var wind: Wind? = nil
     var clubs: [ClubDistance] = []
     var updated: Date = Date()
 }

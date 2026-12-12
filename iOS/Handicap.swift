@@ -76,18 +76,24 @@ struct RoundStats {
     var fairwayPct: Double?
     var girPct: Double?
     var parAverages: [Int: Double] = [:]
+    var chipsPerRound: Double?
+    var sandPerRound: Double?
+    var penaltiesPerRound: Double?
 
     init(rounds: [Round]) {
         let full = rounds.filter(\.isComplete18)
         if !full.isEmpty { avgScore = Double(full.map(\.strokes).reduce(0, +)) / Double(full.count) }
 
-        var holes = 0, putts = 0, fwTries = 0, fwHits = 0, gir = 0
+        var holes = 0, putts = 0, fwTries = 0, fwHits = 0, gir = 0, chips = 0, sand = 0, pens = 0
         var byPar: [Int: (Int, Int)] = [:]
         for r in rounds {
             for h in r.holes where h.strokes > 0 {
                 let par = r.parOf(h.number)
                 holes += 1
                 putts += h.putts
+                chips += h.chips ?? 0
+                sand += h.sand ?? 0
+                pens += h.penalties ?? 0
                 if r.isGIR(h) { gir += 1 }
                 if par >= 4, let f = h.fairway {
                     fwTries += 1
@@ -100,6 +106,9 @@ struct RoundStats {
         if holes > 0 {
             puttsPerRound = Double(putts) / Double(holes) * 18
             girPct = Double(gir) / Double(holes) * 100
+            chipsPerRound = Double(chips) / Double(holes) * 18
+            sandPerRound = Double(sand) / Double(holes) * 18
+            penaltiesPerRound = Double(pens) / Double(holes) * 18
         }
         if fwTries > 0 { fairwayPct = Double(fwHits) / Double(fwTries) * 100 }
         for (p, v) in byPar where v.1 > 0 { parAverages[p] = Double(v.0) / Double(v.1) }
