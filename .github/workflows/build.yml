@@ -62,7 +62,14 @@ jobs:
           (cd full && zip -qry ../GolfTracker.ipa Payload)
           ls -la *.ipa
 
+      - name: Upload IPAs as build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GolfTracker-ipas
+          path: "*.ipa"
+
       - name: Publish release
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -74,6 +81,7 @@ jobs:
 
       - name: Save build log to ci-logs branch
         if: always()
+        continue-on-error: true
         env:
           TOKEN: ${{ github.token }}
         run: |
